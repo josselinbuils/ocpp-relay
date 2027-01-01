@@ -1,0 +1,16 @@
+[Unit]
+Description=Relais OCPP borne Wellborne
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/ocpp-relay.env
+Environment=LOG_DIR=/var/lib/ocpp-relay
+ExecStart=/opt/ocpp-relay/venv/bin/python /opt/ocpp-relay/relay.py
+DynamicUser=yes
+StateDirectory=ocpp-relay
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
