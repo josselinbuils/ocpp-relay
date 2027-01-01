@@ -1,5 +1,5 @@
 [Unit]
-Description=Relais OCPP borne Wellborne
+Description=OCPP relay for Wellborne charger
 After=network-online.target
 Wants=network-online.target
 

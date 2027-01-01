@@ -1,12 +1,12 @@
 # ocpp-relay
 
-Relais OCPP placé entre une borne de recharge Wellborne et son serveur. Il transmet les messages sans les modifier et les journalise, pour comprendre pourquoi une charge s'arrête.
+An OCPP relay that sits between a Wellborne EV charger and its server. It forwards messages unchanged and logs them, to find out why a charging session stops.
 
 ```
-borne  <-- ws -->  ocpp-relay  <-- ws -->  charge.wellborneplus.com
+charger  <-- ws -->  ocpp-relay  <-- ws -->  charge.wellborneplus.com
 ```
 
-Testé avec une borne et un serveur simulés, pas encore avec une vraie borne.
+Tested with a simulated charger and server, not yet with a real charger.
 
 ## Installation (Debian/Ubuntu)
 
@@ -17,37 +17,37 @@ cd /opt/ocpp-relay
 sudo python3 -m venv venv
 sudo venv/bin/pip install -r requirements.txt
 sudo install -m 600 ocpp-relay.env.example /etc/ocpp-relay.env
-sudo nano /etc/ocpp-relay.env          # renseigner CHARGER_ID
+sudo nano /etc/ocpp-relay.env          # set CHARGER_ID
 sudo cp ocpp-relay.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now ocpp-relay
 ```
 
-Ouvrir le port TCP 9000, si possible pour la seule IP du domicile :
+Open TCP port 9000, ideally only to your home IP address:
 
 ```bash
-sudo ufw allow from VOTRE_IP to any port 9000 proto tcp
+sudo ufw allow from YOUR_IP to any port 9000 proto tcp
 ```
 
-Puis régler l'URL du serveur de la borne sur `ws://IP_DU_SERVEUR:9000/ocpp/ws`. La borne est censée y ajouter elle-même son numéro de série.
+Then set the charger's server URL to `ws://SERVER_IP:9000/ocpp/ws`. The charger is expected to append its own serial number.
 
-## Journaux
+## Logs
 
-Dans `/var/lib/ocpp-relay` :
+In `/var/lib/ocpp-relay`:
 
-- `evenements.log` : états, débuts et arrêts de charge (`ARRET DE CHARGE motif=...`), commandes du serveur
-- `messages-AAAA-MM-JJ.jsonl` : tous les messages, mesures comprises
+- `events.log`: charger states, session starts and stops (`CHARGING STOPPED  reason=...`), server commands
+- `messages-YYYY-MM-DD.jsonl`: every message, including meter values
 
 ```bash
-sudo tail -f /var/lib/ocpp-relay/evenements.log
+sudo tail -f /var/lib/ocpp-relay/events.log
 ```
 
-Les badges et mots de passe sont masqués, mais pas le numéro de série ni les horaires de charge : ne pas publier ces fichiers.
+Badge IDs and passwords are masked, but the serial number and charging times are not: do not publish these files.
 
-## Retour en arrière
+## Rolling back
 
-Remettre `ws://charge.wellborneplus.com:80/ocpp/ws` dans la borne **avant** d'arrêter le relais.
+Set the charger's server URL back to `ws://charge.wellborneplus.com:80/ocpp/ws` **before** stopping the relay.
 
-## Sécurité
+## Security
 
-La liaison `ws://` n'est pas chiffrée, et le relais n'identifie la borne que par son numéro de série. Filtrer le port par IP, ou héberger le relais sur le réseau local.
+The `ws://` connection is not encrypted, and the relay identifies the charger only by its serial number. Restrict the port by IP address, or host the relay on your local network.

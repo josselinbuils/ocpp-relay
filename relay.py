@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Relais OCPP : borne <-> relais (journal) <-> serveur Wellborne.
+"""OCPP relay: charger <-> relay (logs) <-> Wellborne server.
 
-Les messages sont transmis sans modification. Deux journaux dans LOG_DIR :
-  messages-AAAA-MM-JJ.jsonl  tous les messages (idTag et secrets masques)
-  evenements.log             resume lisible : etats, debuts/arrets, commandes
+Messages are forwarded unchanged. Two logs are written to LOG_DIR:
+  messages-YYYY-MM-DD.jsonl  every message (idTag and secrets masked)
+  events.log                 readable summary: states, starts/stops, commands
 """
 import asyncio
 import json
@@ -26,7 +26,7 @@ LOG_DIR = Path(os.environ.get("LOG_DIR", "logs"))
 MASKED = {"idtag", "parentidtag", "authorizationkey", "password"}
 
 log = logging.getLogger("relay")
-current = None  # connexion active de la borne
+current = None  # active charger connection
 
 
 def mask(value):
@@ -41,7 +41,7 @@ def mask(value):
 
 
 def summarize(direction, msg, pending):
-    """Renvoie une ligne lisible, ou None si le message est sans interet."""
+    """Return a readable line, or None if the message is not worth logging."""
     kind = msg[0]
     if kind == 2:
         _, uid, action, data = msg[:4]
@@ -49,40 +49,40 @@ def summarize(direction, msg, pending):
         if action in ("Heartbeat", "MeterValues"):
             return None
         if action == "StopTransaction":
-            return (f"*** ARRET DE CHARGE  motif={data.get('reason', 'non precise (Local)')} "
-                    f"compteur={data.get('meterStop')} Wh  transaction={data.get('transactionId')}")
+            return (f"*** CHARGING STOPPED  reason={data.get('reason', 'not specified (Local)')} "
+                    f"meter={data.get('meterStop')} Wh  transaction={data.get('transactionId')}")
         if action == "StatusNotification":
             extra = "".join(f" {k}={data[k]}" for k in ("info", "vendorErrorCode") if data.get(k))
-            return (f"ETAT connecteur {data.get('connectorId')} : {data.get('status')}"
-                    f"  erreur={data.get('errorCode')}{extra}")
+            return (f"STATUS connector {data.get('connectorId')}: {data.get('status')}"
+                    f"  error={data.get('errorCode')}{extra}")
         return f"{action} {json.dumps(mask(data), ensure_ascii=False)}"
-    # Reponse : elle correspond a une demande partie dans l'autre sens.
-    other = "serveur" if direction == "borne" else "borne"
+    # Response: it matches a request sent the other way.
+    other = "server" if direction == "charger" else "charger"
     action = pending.pop((other, msg[1]), "?")
     if kind == 4:
-        return f"ERREUR en reponse a {action} : {msg[2:]}"
+        return f"ERROR in response to {action}: {msg[2:]}"
     if action in ("Heartbeat", "MeterValues", "StatusNotification"):
         return None
-    return f"reponse a {action} : {json.dumps(mask(msg[2]), ensure_ascii=False)}"
+    return f"response to {action}: {json.dumps(mask(msg[2]), ensure_ascii=False)}"
 
 
 def record(direction, raw, pending):
-    """La journalisation ne doit jamais interrompre le relais."""
+    """Logging must never interrupt the relay."""
     try:
         now = datetime.now().astimezone()
         try:
             msg = json.loads(raw)
         except ValueError:
             msg = None
-        entry = {"t": now.isoformat(timespec="milliseconds"), "de": direction}
-        entry.update({"msg": mask(msg)} if msg is not None else {"illisible": len(raw)})
+        entry = {"time": now.isoformat(timespec="milliseconds"), "from": direction}
+        entry.update({"msg": mask(msg)} if msg is not None else {"unreadable": len(raw)})
         with open(LOG_DIR / f"messages-{now:%Y-%m-%d}.jsonl", "a") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-        line = summarize(direction, msg, pending) if msg is not None else "message illisible"
+        line = summarize(direction, msg, pending) if msg is not None else "unreadable message"
         if line:
             log.info("[%s] %s", direction, line)
     except Exception:
-        log.exception("Journalisation impossible")
+        log.exception("Could not log message")
 
 
 async def pump(source, target, direction, pending):
@@ -93,14 +93,14 @@ async def pump(source, target, direction, pending):
     except ConnectionClosed:
         pass
     ws = source if source.close_code is not None else target
-    side = direction if ws is source else ("serveur" if direction == "borne" else "borne")
-    return f"cote {side}, code={ws.close_code} {ws.close_reason or ''}".strip()
+    side = direction if ws is source else ("server" if direction == "charger" else "charger")
+    return f"{side} side, code={ws.close_code} {ws.close_reason or ''}".strip()
 
 
 def check_request(connection, request):
     path = request.path.split("?")[0].rstrip("/")
     if path != f"{BASE_PATH}/{CHARGER_ID}":
-        log.warning("Connexion refusee (chemin inattendu) : %r", request.path[:200])
+        log.warning("Connection refused (unexpected path): %r", request.path[:200])
         return connection.respond(404, "Not found\n")
 
 
@@ -112,9 +112,9 @@ async def handle(charger):
         headers["Authorization"] = request.headers["Authorization"]
     previous, current = current, charger
     if previous is not None:
-        log.info("Nouvelle connexion de la borne, fermeture de l'ancienne")
+        log.info("New charger connection, closing the previous one")
         asyncio.create_task(previous.close())
-    log.info("=== Borne connectee")
+    log.info("=== Charger connected")
     try:
         async with connect(
             UPSTREAM + request.path,
@@ -123,19 +123,19 @@ async def handle(charger):
             user_agent_header=request.headers.get("User-Agent"),
             compression=None, ping_interval=None, proxy=None, open_timeout=20,
         ) as server:
-            log.info("=== Serveur Wellborne connecte")
+            log.info("=== Wellborne server connected")
             pending = {}
-            tasks = [asyncio.create_task(pump(charger, server, "borne", pending)),
-                     asyncio.create_task(pump(server, charger, "serveur", pending))]
+            tasks = [asyncio.create_task(pump(charger, server, "charger", pending)),
+                     asyncio.create_task(pump(server, charger, "server", pending))]
             try:
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                log.info("=== Liaison coupee : %s", done.pop().result())
+                log.info("=== Link closed: %s", done.pop().result())
             finally:
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
     except Exception as e:
-        log.error("=== Serveur Wellborne injoignable : %s: %s", type(e).__name__, e)
+        log.error("=== Wellborne server unreachable: %s: %s", type(e).__name__, e)
     finally:
         if current is charger:
             current = None
@@ -145,16 +145,16 @@ async def handle(charger):
 async def main():
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(message)s", handlers=[
-        logging.StreamHandler(), logging.FileHandler(LOG_DIR / "evenements.log")])
+        logging.StreamHandler(), logging.FileHandler(LOG_DIR / "events.log")])
     log.setLevel(logging.INFO)
-    logging.getLogger("websockets").setLevel(logging.CRITICAL)  # bruit des scanners
+    logging.getLogger("websockets").setLevel(logging.CRITICAL)  # scanner noise
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     async with serve(handle, HOST, PORT, process_request=check_request,
                      select_subprotocol=lambda _, offered: offered[0] if offered else None,
                      compression=None, ping_interval=None):
-        log.info("Relais pret sur le port %s, vers %s", PORT, UPSTREAM)
+        log.info("Relay ready on port %s, forwarding to %s", PORT, UPSTREAM)
         await stop.wait()
 
 
