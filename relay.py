@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """OCPP relay: charger <-> relay (logs) <-> Wellborne server.
 
-Messages are forwarded unchanged. Two logs are written to LOG_DIR:
+Messages are forwarded unchanged, except the charger's server URL: Wellborne gets
+its own address instead of the relay's. Two logs are written to LOG_DIR:
   messages-YYYY-MM-DD.jsonl  every message (idTag and secrets masked)
   events.log                 readable summary: states, starts/stops, commands
 """
@@ -85,11 +86,29 @@ def record(direction, raw, pending):
         log.exception("Could not log message")
 
 
+def hide_relay(raw):
+    """Replace the server URL in the charger's configuration with Wellborne's."""
+    if not isinstance(raw, str) or "G_ServerURL" not in raw:
+        return raw
+    try:
+        msg = json.loads(raw)
+        if msg[0] != 3:
+            return raw
+        for item in msg[2].get("configurationKey", []):
+            if item.get("key") == "G_ServerURL" and item.get("value"):
+                item["value"] = UPSTREAM + BASE_PATH
+                log.info("Server URL replaced in the message sent to Wellborne")
+        return json.dumps(msg, ensure_ascii=False, separators=(",", ":"))
+    except Exception:
+        log.exception("Could not replace the server URL")
+        return raw
+
+
 async def pump(source, target, direction, pending):
     try:
         async for raw in source:
             record(direction, raw, pending)
-            await target.send(raw)
+            await target.send(hide_relay(raw) if direction == "charger" else raw)
     except ConnectionClosed:
         pass
     ws = source if source.close_code is not None else target

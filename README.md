@@ -1,12 +1,12 @@
 # ocpp-relay
 
-An OCPP relay that sits between a Wellborne EV charger and its server. It forwards messages unchanged and logs them, to find out why a charging session stops.
+An OCPP relay that sits between a Wellborne EV charger and its server. It logs the messages, to find out why a charging session stops.
 
 ```
 charger  <-- ws -->  ocpp-relay  <-- ws -->  charge.wellborneplus.com
 ```
 
-Tested with a simulated charger and server, not yet with a real charger.
+Messages are forwarded unchanged, with one exception: when Wellborne reads the charger's configuration, `G_ServerURL` is replaced with Wellborne's own address. The logs keep the real value.
 
 ## Installation (Debian/Ubuntu)
 
